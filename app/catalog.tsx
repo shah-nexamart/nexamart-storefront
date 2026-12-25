@@ -54,11 +54,17 @@ export default function Catalog({
     ),
     [error, setError] = useState("");
   const [page, setPage] = useState(1),
+    [categories, setCategories] = useState<{ slug: string; name: string }[]>(
+      [],
+    ),
     [category, setCategory] = useState(""),
     [sort, setSort] = useState("recent"),
     [query, setQuery] = useState("");
   useEffect(() => {
     setQuery(new URLSearchParams(location.search).get("q") || "");
+    api<{ slug: string; name: string }[]>("categories")
+      .then(setCategories)
+      .catch(() => setCategories([]));
   }, []);
   useEffect(() => {
     let active = true;
@@ -133,25 +139,20 @@ export default function Catalog({
           </select>
         </div>
         <div className="row tabs">
-          {[
-            ["", "All items"],
-            ["electronics", "Electronics"],
-            ["fashion", "Fashion"],
-            ["home-living", "Home & living"],
-            ["phones", "Phones"],
-            ["laptops", "Laptops"],
-          ].map(([key, name]) => (
-            <button
-              key={key}
-              aria-pressed={category === key}
-              onClick={() => {
-                setCategory(key);
-                setPage(1);
-              }}
-            >
-              {name}
-            </button>
-          ))}
+          {[["", "All items"], ...categories.map((c) => [c.slug, c.name])].map(
+            ([key, name]) => (
+              <button
+                key={key}
+                aria-pressed={category === key}
+                onClick={() => {
+                  setCategory(key);
+                  setPage(1);
+                }}
+              >
+                {name}
+              </button>
+            ),
+          )}
         </div>
         {busy ? (
           <p role="status">Loading products…</p>

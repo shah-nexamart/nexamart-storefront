@@ -22,6 +22,7 @@ import { api, Product, Session, dollars, Item } from "./api";
 type Panel = "bag" | "account" | "orders" | "checkout" | "support" | "";
 type CartItem = Item & { item: Product };
 type Order = {
+  payments?: { payment_method: string; status: string }[];
   id: string;
   order_number: string;
   total_amount: string;
@@ -57,6 +58,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     thread = useRef(""),
     google = useRef<HTMLDivElement>(null);
   const buyer = session?.user.role === "buyer";
+  const [sandbox, setSandbox] = useState(false);
+  const [bagReady, setBagReady] = useState(false);
   const total = bag.reduce(
     (sum, x) => sum + x.quantity * Number(x.item.price),
     0,
@@ -76,10 +79,18 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         .catch(() => notify("Bag saved on this device only."));
   }
   async function login(auth: Session) {
+    const owner = localStorage.getItem("nx-bag-owner");
+    if (owner && owner !== auth.user.id) {
+      localStorage.removeItem("nx-bag");
+      setBag([]);
+    }
+    localStorage.setItem("nx-bag-owner", auth.user.id);
     localStorage.setItem("nx-active", "1");
     setSession(auth);
-    open("");
-    if (auth.user.role !== "buyer") return;
+    if (auth.user.role !== "buyer") {
+      open("");
+      return;
+    }
     try {
       const remote = await api<Item[]>("cart", auth.accessToken);
       const local: CartItem[] = JSON.parse(
@@ -92,6 +103,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         const { items } = await api<{ items: Product[] }>(
           "products?ids=" + [...merged.keys()].slice(0, 50).join(","),
         );
+        if (localStorage.getItem("nx-bag-owner") !== auth.user.id) return;
         change(
           items.map((item) => ({
             item,
@@ -103,23 +115,27 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       }
     } catch {
       notify("Unable to sync the bag. Check your connection.");
+    } finally {
+      if (localStorage.getItem("nx-bag-owner") === auth.user.id) open("");
     }
   }
   useEffect(() => {
     thread.current = crypto.randomUUID();
     try {
-      setBag(JSON.parse(localStorage.getItem("nx-bag") || "[]"));
+      if (!localStorage.getItem("nx-bag-owner"))
+        setBag(JSON.parse(localStorage.getItem("nx-bag") || "[]"));
     } catch {
       localStorage.removeItem("nx-bag");
     }
     if (localStorage.getItem("nx-active")) {
       api<Session>("auth/refresh", undefined, {})
         .then(login)
-        .catch(() => localStorage.removeItem("nx-active"));
+        .catch(() => {
+          localStorage.removeItem("nx-active");
+          localStorage.removeItem("nx-bag-owner");
+          localStorage.removeItem("nx-bag");
+        });
     }
-    api<{ shipping: string }>("settings")
-      .then((x) => setShipping(Number(x.shipping)))
-      .catch(() => setShipping(null));
   }, []);
   useEffect(() => {
     if (!session) return;
@@ -142,6 +158,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   }, [message]);
   useEffect(() => {
     setError("");
+    setBagReady(false);
     if (panel) dialog.current?.showModal();
     else dialog.current?.close();
     if (panel === "orders" && session)
@@ -154,11 +171,13 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         api<{ items: Product[] }>(
           "products?ids=" + bag.map((x) => x.product_id).join(","),
         ),
-        api<{ shipping: string }>("settings"),
+        api<{ shipping: string; sandbox: boolean }>("settings"),
       ])
         .then(([data, fees]) => {
           if (!active) return;
           setShipping(Number(fees.shipping));
+          setSandbox(fees.sandbox);
+          setBagReady(true);
           const updated = bag.flatMap((line) => {
             const item = data.items.find((p) => p.id === line.product_id);
             if (!item?.stock_quantity) return [];
@@ -246,6 +265,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         if (session) {
           await api("auth/logout", undefined, {});
           localStorage.removeItem("nx-active");
+          localStorage.removeItem("nx-bag-owner");
           change([], null);
           setSession(null);
           setOrders([]);
@@ -263,10 +283,12 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         }
       }
       if (panel === "checkout" && session) {
+        const { payment_method, ...address } = fields;
         key.current ||= crypto.randomUUID();
         const result = await api<Order>("orders", session.accessToken, {
           items: lines(bag),
-          address: fields,
+          address,
+          payment_method,
           expected_cents: Math.round((total + shipping!) * 100),
           request_key: key.current,
         });
@@ -451,7 +473,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
               <h3>Subtotal {dollars(total)}</h3>
               <button
                 className="primary"
-                disabled={!!session && !buyer}
+                disabled={!!session && (!buyer || !bagReady)}
                 onClick={() => open(buyer ? "checkout" : "account")}
               >
                 {buyer ? "Checkout" : "Sign in as a buyer to check out"}
@@ -473,7 +495,25 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
               <p>Shipping unavailable. Reload to try again.</p>
             ) : (
               <>
-                <p>Shipping {dollars(shipping)} · Cash on delivery</p>
+                <p>
+                  Shipping {dollars(shipping)}
+                  {!sandbox && " · Cash on delivery"}
+                </p>
+                {sandbox && (
+                  <label>
+                    Payment method{" "}
+                    <select
+                      name="payment_method"
+                      onChange={() => {
+                        key.current = "";
+                      }}
+                    >
+                      <option value="cod">Cash on delivery</option>
+                      <option value="test_approve">Sandbox · approve</option>
+                      <option value="test_decline">Sandbox · decline</option>
+                    </select>
+                  </label>
+                )}
                 <button className="primary" disabled={busy}>
                   Place order · {dollars(total + shipping)}
                 </button>
@@ -496,6 +536,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
                     .join(", ")}
                 </p>
                 {dollars(order.total_amount)}
+                {order.payments?.[0]?.payment_method === "test_approve" && (
+                  <p>
+                    Sandbox payment ·{" "}
+                    {order.status === "cancelled"
+                      ? "refunded"
+                      : order.payments[0].status}
+                  </p>
+                )}
                 {["confirmed", "pending"].includes(order.status) &&
                   !order.order_items.some((i) => i.shipped_at) && (
                     <button

@@ -34,6 +34,37 @@ test("add product, sign in, place a COD order and cancel it", async ({
   );
   await page.getByRole("button", { name: "Cancel order" }).first().click();
   await expect(page.locator("dialog .line").first()).toContainText("cancelled");
+  if (process.env.TEST_SANDBOX === "true") {
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Add Studio wireless headphones" })
+      .click();
+    await page.getByRole("button", { name: "Shopping bag" }).click();
+    await page.getByRole("button", { name: "Checkout", exact: true }).click();
+    for (const [key, value] of Object.entries({
+      street: "Lane 2",
+      city: "Dhaka",
+      postal_code: "1200",
+      country: "Bangladesh",
+      phone: "+12025550123",
+    }))
+      await page.locator('input[name="' + key + '"]').fill(value);
+    const method = page.getByLabel("Payment method");
+    await method.selectOption("test_decline");
+    await page.getByRole("button", { name: /Place order/ }).click();
+    await expect(page.locator("dialog").getByRole("alert")).toContainText(
+      "declined",
+    );
+    await method.selectOption("test_approve");
+    await page.getByRole("button", { name: /Place order/ }).click();
+    await expect(page.locator("dialog .line").first()).toContainText(
+      "Sandbox payment · completed",
+    );
+    await page.getByRole("button", { name: "Cancel order" }).first().click();
+    await expect(page.locator("dialog .line").first()).toContainText(
+      "refunded",
+    );
+  }
 });
 test("search by synonym and render a narrow product page", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -60,6 +91,19 @@ test("moderator opens dashboard and filters users", async ({ page }) => {
   await expect(page.locator(".line").first()).toContainText(
     "vendor1@nexamart.com",
   );
+  await page.getByRole("button", { name: "Categories", exact: true }).click();
+  const slug = "stationery-" + Date.now();
+  await page.getByLabel("Category name").fill("Stationery");
+  await page.getByLabel("URL slug").fill(slug);
+  await page.getByRole("button", { name: "Add category" }).click();
+  const row = page.locator("form.line").filter({ hasText: slug });
+  await row.getByRole("button", { name: "Archive" }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole("button", { name: "Orders", exact: true }).click();
+  await expect(page.locator(".line").first()).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export CSV" }).click();
+  expect((await download).suggestedFilename()).toBe("orders.csv");
 });
 test("seller submits a listing for moderation and removes it", async ({
   page,
@@ -68,8 +112,21 @@ test("seller submits a listing for moderation and removes it", async ({
   await page.getByLabel("Email").fill("vendor1@nexamart.com");
   await page.getByLabel("Password").fill("Password123!");
   await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "বাংলা" }).click();
+  await expect(page.getByText("পণ্য যোগ করুন")).toBeVisible();
+  await page.getByRole("button", { name: "English" }).click();
   await page.getByText("Add product").click();
   const unique = "Playwright " + Date.now();
+  if (process.env.TEST_SANDBOX === "true") {
+    const png = await page.locator("header").screenshot();
+    await page
+      .locator("input[type=file]")
+      .setInputFiles({
+        name: "fixture.png",
+        mimeType: "image/png",
+        buffer: png,
+      });
+  }
   for (const [name, value] of Object.entries({
     name: unique,
     sku: unique,
@@ -81,6 +138,17 @@ test("seller submits a listing for moderation and removes it", async ({
   await page.getByRole("button", { name: "Save for review" }).click();
   const listing = page.locator("article").filter({ hasText: unique });
   await expect(listing).toContainText("draft");
+  if (process.env.TEST_SANDBOX === "true") {
+    const image = listing.getByRole("img");
+    await expect(image).toHaveAttribute("src", /^\/storage\/listings\//);
+    await expect
+      .poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBeGreaterThan(0);
+  }
+  await listing.getByRole("link", { name: "Edit" }).click();
+  await page.locator("input[name=stock_quantity]").fill("5");
+  await page.getByRole("button", { name: "Save for review" }).click();
+  await expect(listing).toContainText("5 in stock");
   await listing.getByRole("button", { name: "Remove" }).click();
   await expect(listing).toHaveCount(0);
 });

@@ -26,6 +26,7 @@ type Row = {
   vendors?: { store_name: string };
 };
 type Report = {
+  notifications: { type: string; order: string; at: string }[];
   daily: { day: string; revenue: number; orders: number }[];
   top: { product_name: string; units: number }[];
 };
@@ -34,11 +35,115 @@ const tabs = {
   users: "Users",
   vendors: "Stores",
   catalog: "Products",
+  categories: "Categories",
   orders: "Orders",
   payouts: "Payouts",
   settings: "Settings",
 };
 type Tab = keyof typeof tabs;
+type Category = {
+  id: string;
+  name: string;
+  slug: string;
+  parent_id: string | null;
+};
+function Categories({ token }: { token: string }) {
+  const [items, setItems] = useState<Category[]>([]);
+  const [message, setMessage] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    api<Category[]>("categories", token)
+      .then(setItems)
+      .catch((e) => setMessage(e.message));
+  }, [token]);
+  async function save(id: string, form?: HTMLFormElement) {
+    if (saving) return;
+    const data = form ? Object.fromEntries(new FormData(form)) : undefined;
+    if (data && !data.parent_id) delete data.parent_id;
+    setSaving(true);
+    setMessage("");
+    try {
+      await api(
+        "categories" + (id ? "/" + id : ""),
+        token,
+        data,
+        !form ? "DELETE" : id ? "PATCH" : "POST",
+      );
+      setItems(await api<Category[]>("categories", token));
+      if (!id) form?.reset();
+      setMessage(form ? "Category saved" : "Category archived");
+    } catch (e) {
+      setMessage((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <>
+      <h3>New category</h3>
+      <form
+        className="row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save("", e.currentTarget);
+        }}
+      >
+        <input
+          name="name"
+          aria-label="Category name"
+          placeholder="Category name"
+          required
+          maxLength={100}
+        />
+        <input
+          name="slug"
+          aria-label="URL slug"
+          placeholder="e.g. home-office"
+          required
+          maxLength={100}
+          pattern="[a-z0-9]+(-[a-z0-9]+)*"
+        />
+        <select name="parent_id" aria-label="Parent category">
+          <option value="">Top level</option>
+          {items
+            .filter((x) => !x.parent_id)
+            .map((x) => (
+              <option value={x.id} key={x.id}>
+                {x.name}
+              </option>
+            ))}
+        </select>
+        <button disabled={saving} className="primary">
+          Add category
+        </button>
+      </form>
+      <p role="status">{message}</p>
+      {items.map((x) => (
+        <form
+          key={x.id}
+          className="row line"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save(x.id, e.currentTarget);
+          }}
+        >
+          <input
+            name="name"
+            aria-label={"Rename " + x.name}
+            defaultValue={x.name}
+            maxLength={100}
+            required
+          />
+          <span>{x.slug}</span>
+          <button disabled={saving}>Save</button>
+          <button type="button" disabled={saving} onClick={() => save(x.id)}>
+            Archive
+          </button>
+        </form>
+      ))}
+    </>
+  );
+}
 export default function Admin() {
   const { session, open, notify } = useShop();
   const [tab, setTab] = useState<Tab>("analytics"),
@@ -56,6 +161,7 @@ export default function Admin() {
     async function load() {
       const pending = await api<Row[]>("orders?status=pending", token);
       if (alive) setCount(pending.length);
+      if (tab === "categories") return;
       if (tab === "analytics") {
         const data = await api<Report>("analytics", token);
         if (alive) setReport(data);
@@ -165,6 +271,19 @@ export default function Admin() {
               <Line dataKey="orders" yAxisId="right" stroke="#161824" />
             </ComposedChart>
           </ResponsiveContainer>
+          <h3>Recent activity</h3>
+          <div aria-live="polite">
+            {report?.notifications.map((event, i) => (
+              <p key={i}>
+                {event.type === "welcome"
+                  ? "Account created"
+                  : event.order + " · " + event.type.replace("order.", "")}
+                {" · "}
+                {new Date(event.at).toLocaleString()}
+              </p>
+            ))}
+            {!report?.notifications.length && <p>No recent activity</p>}
+          </div>
           <h3>Best sellers</h3>
           {report?.top.map((p, i) => (
             <p key={i}>
@@ -172,6 +291,8 @@ export default function Admin() {
             </p>
           ))}
         </>
+      ) : tab === "categories" ? (
+        <Categories token={token} />
       ) : tab === "settings" ? (
         <form
           onSubmit={(e) => {
