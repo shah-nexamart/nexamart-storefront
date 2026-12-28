@@ -5,6 +5,20 @@ import { ArrowRight, Plus, ShoppingBag } from "lucide-react";
 import { api, dollars, Product } from "./api";
 import { useShop } from "./shop";
 
+const spotlightImage =
+  "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop";
+function imageWidths(url: string, widths: number[]) {
+  if (!url.startsWith("https://images.unsplash.com/photo-")) return undefined;
+  return widths
+    .map((width) => {
+      const src = new URL(url);
+      src.searchParams.set("w", String(width));
+      src.searchParams.set("q", "75");
+      return src.href + " " + width + "w";
+    })
+    .join(", ");
+}
+
 export function Cards({ items }: { items: Product[] }) {
   const { add } = useShop();
   return (
@@ -16,6 +30,13 @@ export function Cards({ items }: { items: Product[] }) {
               {item.product_images[0] ? (
                 <img
                   src={item.product_images[0].image_url}
+                  srcSet={imageWidths(
+                    item.product_images[0].image_url,
+                    [240, 400, 640, 800],
+                  )}
+                  sizes="(max-width: 680px) 44vw, (max-width: 1000px) 30vw, 310px"
+                  width={400}
+                  height={400}
                   alt={item.name}
                   loading="lazy"
                 />
@@ -29,11 +50,19 @@ export function Cards({ items }: { items: Product[] }) {
           </Link>
           <button
             className="plus"
-            aria-label={"Add " + item.name}
+            aria-label={
+              (item.stock_quantity ? "Add " : "Sold out · ") + item.name
+            }
             onClick={() => add(item)}
             disabled={!item.stock_quantity}
           >
-            {item.stock_quantity ? <Plus /> : "Sold out"}
+            {item.stock_quantity ? (
+              <Plus />
+            ) : item.id.startsWith("preview-") ? (
+              "…"
+            ) : (
+              "Sold out"
+            )}
           </button>
         </article>
       ))}
@@ -107,6 +136,15 @@ export default function Catalog({
     <>
       {!query && spotlight && (
         <section className="hero">
+          <img
+            alt=""
+            src={spotlightImage + "&w=1200&q=75"}
+            width={1200}
+            height={800}
+            srcSet={imageWidths(spotlightImage, [480, 768, 1200, 1600])}
+            sizes="(max-width: 680px) 65vw, (max-width: 1400px) 70vw, 920px"
+            fetchPriority="high"
+          />
           <div>
             <span className="eyebrow">Spotlight · Audio</span>
             <h1>

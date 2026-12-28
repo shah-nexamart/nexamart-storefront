@@ -127,7 +127,13 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     } catch {
       localStorage.removeItem("nx-bag");
     }
-    if (localStorage.getItem("nx-active")) {
+    const callback = new URL(location.href);
+    const signedIn = callback.searchParams.get("auth") === "success";
+    if (callback.searchParams.has("auth")) {
+      callback.searchParams.delete("auth");
+      history.replaceState(history.state, "", callback);
+    }
+    if (signedIn || localStorage.getItem("nx-active")) {
       api<Session>("auth/refresh", undefined, {})
         .then(login)
         .catch(() => {
@@ -346,7 +352,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             <UserRound />
             <span>{session?.user.first_name || "Sign in"}</span>
           </button>
-          <button onClick={() => open("bag")} aria-label="Shopping bag">
+          <button
+            onClick={() => open("bag")}
+            aria-label={
+              "Shopping bag · " +
+              bag.reduce((n, x) => n + x.quantity, 0) +
+              " items"
+            }
+          >
             <ShoppingBag />
             <b>{bag.reduce((n, x) => n + x.quantity, 0)}</b>
           </button>

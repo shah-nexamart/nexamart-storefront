@@ -41,6 +41,137 @@ const tabs = {
   settings: "Settings",
 };
 type Tab = keyof typeof tabs;
+type VendorRow = {
+  id: string;
+  store_name: string;
+  store_slug: string;
+  store_description: string | null;
+  status: string;
+  commission_rate: string | number;
+  created_at: string;
+  users?: {
+    email: string;
+    first_name: string;
+    last_name: string;
+    phone: string | null;
+    is_active: boolean;
+  };
+};
+const vendorRank: Record<string, number> = {
+  pending: 0,
+  approved: 1,
+  suspended: 2,
+  rejected: 3,
+};
+function Vendors({
+  token,
+  notify,
+}: {
+  token: string;
+  notify: (msg: string) => void;
+}) {
+  const [items, setItems] = useState<VendorRow[]>([]);
+  const [scope, setScope] = useState<"pending" | "all">("pending");
+  const [busy, setBusy] = useState("");
+  const [message, setMessage] = useState("");
+  async function load() {
+    setItems(await api<VendorRow[]>("vendors", token));
+  }
+  useEffect(() => {
+    load().catch((e) => setMessage((e as Error).message));
+  }, [token]);
+  const pending = items.filter((v) => v.status === "pending");
+  const shown = (scope === "pending" ? pending : items)
+    .slice()
+    .sort(
+      (a, b) =>
+        (vendorRank[a.status] ?? 9) - (vendorRank[b.status] ?? 9) ||
+        +new Date(b.created_at) - +new Date(a.created_at),
+    );
+  async function decide(v: VendorRow, status: string) {
+    setBusy(v.id);
+    setMessage("");
+    try {
+      await api("vendors/" + v.id, token, { status }, "PATCH");
+      await load();
+      setMessage(v.store_name + " marked " + status);
+      notify("Store " + status);
+    } catch (e) {
+      setMessage((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+  return (
+    <>
+      <div className="row" role="group" aria-label="Store approval filter">
+        <button
+          aria-pressed={scope === "pending"}
+          onClick={() => setScope("pending")}
+        >
+          Pending approvals ({pending.length})
+        </button>
+        <button aria-pressed={scope === "all"} onClick={() => setScope("all")}>
+          All stores ({items.length})
+        </button>
+      </div>
+      <p role="status">{message}</p>
+      {!shown.length && (
+        <p>
+          {scope === "pending"
+            ? "No stores are waiting for approval."
+            : "No stores found."}
+        </p>
+      )}
+      {shown.map((v) => (
+        <article className="line store-application" key={v.id}>
+          <div>
+            <strong>{v.store_name}</strong> ·{" "}
+            <span className="status">{v.status}</span>
+            {v.store_description && <p>{v.store_description}</p>}
+            <p>
+              Applicant: {v.users?.first_name} {v.users?.last_name} ·{" "}
+              {v.users?.email}
+              {v.users?.phone ? " · " + v.users.phone : ""}
+            </p>
+            <p>
+              Applied {new Date(v.created_at).toLocaleDateString()} ·
+              commission {Number(v.commission_rate).toFixed(2)}% ·{" "}
+              {v.users?.is_active ? "account active" : "account inactive"}
+            </p>
+          </div>
+          <div className="row">
+            {v.status !== "approved" && (
+              <button
+                className="primary"
+                disabled={busy === v.id}
+                onClick={() => decide(v, "approved")}
+              >
+                Approve
+              </button>
+            )}
+            {v.status === "approved" && (
+              <button
+                disabled={busy === v.id}
+                onClick={() => decide(v, "suspended")}
+              >
+                Suspend
+              </button>
+            )}
+            {v.status !== "rejected" && (
+              <button
+                disabled={busy === v.id}
+                onClick={() => decide(v, "rejected")}
+              >
+                Reject
+              </button>
+            )}
+          </div>
+        </article>
+      ))}
+    </>
+  );
+}
 type Category = {
   id: string;
   name: string;
@@ -161,7 +292,7 @@ export default function Admin() {
     async function load() {
       const pending = await api<Row[]>("orders?status=pending", token);
       if (alive) setCount(pending.length);
-      if (tab === "categories") return;
+      if (tab === "categories" || tab === "vendors") return;
       if (tab === "analytics") {
         const data = await api<Report>("analytics", token);
         if (alive) setReport(data);
@@ -293,6 +424,8 @@ export default function Admin() {
         </>
       ) : tab === "categories" ? (
         <Categories token={token} />
+      ) : tab === "vendors" ? (
+        <Vendors token={token} notify={notify} />
       ) : tab === "settings" ? (
         <form
           onSubmit={(e) => {
@@ -359,15 +492,6 @@ export default function Admin() {
                         {r.is_active ? "Deactivate" : "Activate"}
                       </button>
                     </>
-                  )}
-                  {tab === "vendors" && (
-                    <button
-                      onClick={() =>
-                        set(r.status === "approved" ? "suspended" : "approved")
-                      }
-                    >
-                      {r.status === "approved" ? "Suspend" : "Approve"}
-                    </button>
                   )}
                   {tab === "catalog" && (
                     <>

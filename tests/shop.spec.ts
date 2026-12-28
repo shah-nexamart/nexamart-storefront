@@ -7,9 +7,16 @@ test("add product, sign in, place a COD order and cancel it", async ({
   page,
 }) => {
   await page.goto("/");
-  await page
-    .getByRole("button", { name: "Add Studio wireless headphones" })
-    .click();
+  // The first click can land on the server-rendered button before React has
+  // hydrated the cart, so retry until the bag count reflects the item.
+  await expect(async () => {
+    await page
+      .getByRole("button", { name: "Add Studio wireless headphones" })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "Shopping bag" }).locator("b"),
+    ).toHaveText("1", { timeout: 1500 });
+  }).toPass({ timeout: 15000 });
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByPlaceholder("Email address").fill("buyer1@nexamart.com");
   await page.getByPlaceholder("Password (8+ characters)").fill("Password123!");
@@ -119,13 +126,11 @@ test("seller submits a listing for moderation and removes it", async ({
   const unique = "Playwright " + Date.now();
   if (process.env.TEST_SANDBOX === "true") {
     const png = await page.locator("header").screenshot();
-    await page
-      .locator("input[type=file]")
-      .setInputFiles({
-        name: "fixture.png",
-        mimeType: "image/png",
-        buffer: png,
-      });
+    await page.locator("input[type=file]").setInputFiles({
+      name: "fixture.png",
+      mimeType: "image/png",
+      buffer: png,
+    });
   }
   for (const [name, value] of Object.entries({
     name: unique,
@@ -151,4 +156,45 @@ test("seller submits a listing for moderation and removes it", async ({
   await expect(listing).toContainText("5 in stock");
   await listing.getByRole("button", { name: "Remove" }).click();
   await expect(listing).toHaveCount(0);
+});
+test("moderator sees the pending store approval queue with applicant details", async ({
+  page,
+}) => {
+  const id = Date.now();
+  const store = "Demo Crafts " + id;
+  const email = "applicant-" + id + "@example.invalid";
+  const applicationResponse = await page.request.post("/api/auth/register", {
+    data: {
+      email,
+      store,
+      first_name: "Demo",
+      last_name: "Applicant",
+      password: "Example-" + id,
+    },
+  });
+  expect(applicationResponse.ok()).toBeTruthy();
+  await page.context().clearCookies();
+  await page.goto("/admin");
+  await page
+    .getByRole("button", { name: "Sign in with an admin account" })
+    .click();
+  await page.getByPlaceholder("Email address").fill("admin@nexamart.com");
+  await page.getByPlaceholder("Password (8+ characters)").fill("Password123!");
+  await page
+    .locator("dialog")
+    .getByRole("button", { name: "Sign in", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Stores", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: /Pending approvals/ }),
+  ).toBeVisible();
+  const application = page.locator("article").filter({ hasText: store });
+  await expect(application).toContainText(email);
+  await expect(application).toContainText("pending");
+  await application.getByRole("button", { name: "Approve" }).click();
+  await expect(application).toHaveCount(0);
+  await page.getByRole("button", { name: /All stores/ }).click();
+  await expect(
+    page.locator("article").filter({ hasText: store }),
+  ).toContainText("approved");
 });
